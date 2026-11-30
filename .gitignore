@@ -1,0 +1,19 @@
+# Dotenv (credenciais locais)
+.env
+.env.local
+
+# Dados persistidos dos containers
+data/
+volumes/
+
+# kind / kubectl
+*.kubeconfig
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.bak
+*.swp
