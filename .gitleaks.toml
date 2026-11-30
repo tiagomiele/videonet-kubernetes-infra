@@ -1,0 +1,3 @@
+# Regras padrão do Gitleaks.
+[extend]
+useDefault = true

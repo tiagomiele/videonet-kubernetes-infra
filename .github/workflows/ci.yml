@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+  pull_request:
+    branches: [main, homolog]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository-validation:
+    name: Repository validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate GitHub Actions workflows
+        run: |
+          curl --retry 3 --retry-all-errors -fsSL \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz \
+            -o /tmp/actionlint.tar.gz
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint
+
+      - name: Validate Docker Compose files
+        run: |
+          set -euo pipefail
+          mapfile -t arquivos < <(find . -path ./.git -prune -o \( -name 'docker-compose*.yml' -o -name 'compose*.yml' \) -print)
+          if [ "${#arquivos[@]}" -eq 0 ]; then
+            echo "Nenhum arquivo Compose encontrado."
+            exit 0
+          fi
+          for arquivo in "${arquivos[@]}"; do
+            echo "Validando $arquivo"
+            docker compose -f "$arquivo" config --quiet
+          done
+
+      - name: Validate PowerShell scripts
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue
+          if (-not $scripts) { Write-Host 'Nenhum script PowerShell encontrado.'; exit 0 }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $resultado = $scripts | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
+          if ($resultado) { $resultado | Format-Table -AutoSize; exit 1 }
+
+  security:
+    name: Security scan
+    needs: repository-validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          severity: HIGH,CRITICAL
+
+      - name: Upload SARIF
+        if: always()
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+      - name: Detect committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
