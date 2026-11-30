@@ -28,7 +28,7 @@ jobs:
       - name: Validate Docker Compose files
         run: |
           set -euo pipefail
-          mapfile -t arquivos < <(find . -path ./.git -prune -o \( -name 'docker-compose*.yml' -o -name 'compose*.yml' \) -print)
+          mapfile -t arquivos < <(find . -path ./.git -prune -o \( -name 'docker-compose*.y*ml' -o -name 'compose*.y*ml' \) -print)
           if [ "${#arquivos[@]}" -eq 0 ]; then
             echo "Nenhum arquivo Compose encontrado."
             exit 0
@@ -76,7 +76,13 @@ jobs:
           sarif_file: trivy-config.sarif
           category: trivy-config
 
-      - name: Detect committed secrets
-        uses: gitleaks/gitleaks-action@v2
+      - name: Detect committed secrets (full history)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.21.2
+        run: |
+          set -euo pipefail
+          curl --retry 3 --retry-all-errors -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks git --config .gitleaks.toml --redact --verbose .
