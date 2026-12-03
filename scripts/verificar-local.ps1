@@ -22,7 +22,7 @@ function Add-Resultado([string] $Item, [bool] $Ok, [string] $Detalhe) {
 }
 
 # Containers da aplicação (uma linha JSON por container).
-$saida = & docker compose --project-directory $script:PastaCompose -f $script:ArquivoCompose --env-file $script:ArquivoEnv ps --format json
+$saida = & docker compose --project-directory $script:PastaCompose -f $script:ArquivoCompose --env-file $script:ArquivoEnv ps --all --format json
 $containers = @($saida | Where-Object { $_ -match '^\s*\{' } | ForEach-Object { $_ | ConvertFrom-Json })
 foreach ($servico in 'auth', 'video', 'processor', 'prometheus', 'grafana') {
     $doServico = @($containers | Where-Object { $_.Service -eq $servico })
