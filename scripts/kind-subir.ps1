@@ -53,8 +53,12 @@ if (@(& kind get clusters) -notcontains $cluster) {
 $imagens = @(Get-ChildItem (Join-Path $pastaK8s 'infra'), (Join-Path $pastaK8s 'app') -Filter *.yaml | Select-String -Pattern '^\s*image:\s*(\S+)' |
         ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
 foreach ($imagem in $imagens) {
-    & docker image inspect $imagem *> $null
-    if ($LASTEXITCODE -eq 0) { & kind load docker-image $imagem --name $cluster *> $null }
+    # No PowerShell 5.1, stderr redirecionado com Stop vira erro terminante.
+    & {
+        $ErrorActionPreference = 'Continue'
+        & docker image inspect $imagem *> $null
+        if ($LASTEXITCODE -eq 0) { & kind load docker-image $imagem --name $cluster *> $null }
+    }
 }
 
 Write-Host '== 2/4 metrics-server (CPU para o HPA)' -ForegroundColor Cyan
