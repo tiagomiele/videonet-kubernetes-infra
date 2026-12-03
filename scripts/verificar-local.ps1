@@ -64,6 +64,10 @@ foreach ($job in $esperados.Keys | Sort-Object) {
     Add-Resultado "prometheus job $job" ([int]$porJob[$job] -ge $esperados[$job]) "$([int]$porJob[$job])/$($esperados[$job]) alvos up"
 }
 
+# Infraestrutura (PostgreSQL, Redis, RabbitMQ, MinIO e Mailpit) pelo script do videonet-database-infra.
+& (Join-Path $script:PastaInfra 'scripts/verificar.ps1')
+Add-Resultado 'infraestrutura (videonet-database-infra)' ($LASTEXITCODE -eq 0) "verificar.ps1 terminou com código $LASTEXITCODE"
+
 $resultados | Format-Table -AutoSize
 if (@($resultados | Where-Object { $_.Ok -ne 'OK' }).Count -gt 0) {
     Write-Host 'Há itens fora do ar.' -ForegroundColor Red
