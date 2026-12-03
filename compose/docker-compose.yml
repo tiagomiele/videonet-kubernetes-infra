@@ -84,9 +84,10 @@ services:
       MINIO_BUCKET_ZIPS: ${MINIO_BUCKET_ZIPS:-videonet-zips}
       PROCESSOR_CONCORRENCIA: ${PROCESSOR_CONCORRENCIA:-2-4}
       FFMPEG_TIMEOUT: ${FFMPEG_TIMEOUT:-10m}
-    # Vídeo, frames PNG e ZIP ficam em disco (volume anônimo por réplica), não na RAM.
+    # Vídeo, frames PNG e ZIP ficam em disco, não na RAM. Volume nomeado (cada vídeo usa
+    # uma pasta própria) para não deixar volumes anônimos órfãos a cada down/up.
     volumes:
-      - /tmp
+      - processor-tmp:/tmp
     healthcheck: *saude
 
   prometheus:
@@ -136,5 +137,6 @@ networks:
     external: true
 
 volumes:
+  processor-tmp:
   prometheus-dados:
   grafana-dados:
