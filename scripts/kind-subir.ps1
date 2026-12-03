@@ -64,9 +64,10 @@ foreach ($imagem in $imagens) {
 Write-Host '== 2/4 metrics-server (CPU para o HPA)' -ForegroundColor Cyan
 Invoke-Kubectl apply -f $metricsServer
 # O kubelet do kind usa certificado autoassinado.
-$patch = '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+# Patch por arquivo: o PowerShell 5.1 remove as aspas internas de JSON passado a comandos nativos.
+$patch = Join-Path $pastaK8s 'kind/metrics-server-patch.json'
 $args0 = (& kubectl --context "kind-$cluster" -n kube-system get deployment metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}')
-if ($args0 -notmatch 'kubelet-insecure-tls') { Invoke-Kubectl -n kube-system patch deployment metrics-server --type json -p $patch }
+if ($args0 -notmatch 'kubelet-insecure-tls') { Invoke-Kubectl -n kube-system patch deployment metrics-server --type json --patch-file $patch }
 
 Write-Host '== 3/4 Infraestrutura' -ForegroundColor Cyan
 Invoke-Kubectl apply -f (Join-Path $pastaK8s 'namespace.yaml')
