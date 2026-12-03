@@ -1,0 +1,142 @@
+# Aplicação VideoNet (Auth, Video, Processor) + Prometheus e Grafana.
+# A infraestrutura (PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit) vem do videonet-database-infra,
+# na mesma rede "videonet". Use scripts/subir-local.ps1, que sobe as duas partes na ordem certa.
+name: videonet-app
+
+x-servico: &servico
+  restart: unless-stopped
+  networks: [videonet]
+  security_opt: ["no-new-privileges:true"]
+
+x-saude: &saude
+  test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+  interval: 5s
+  timeout: 5s
+  start_period: 20s
+  retries: 36
+
+x-ambiente-comum: &ambiente-comum
+  VIDEONET_ENVIRONMENT: compose
+  DB_HOST: postgres
+  DB_NOME: ${POSTGRES_DB:-videonet}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USUARIO: ${RABBITMQ_USER:-videonet}
+  RABBITMQ_SENHA: ${RABBITMQ_PASSWORD:-local-rabbit}
+  RABBITMQ_VHOST: ${RABBITMQ_VHOST:-videonet}
+
+services:
+  auth:
+    <<: *servico
+    image: ${AUTH_IMAGEM:-ghcr.io/tiagomiele/videonet-auth-service:latest}
+    environment:
+      <<: *ambiente-comum
+      DB_USUARIO: videonet_auth
+      DB_SENHA: ${AUTH_DB_PASSWORD:-local-auth-pg}
+      REDIS_HOST: redis
+      REDIS_SENHA: ${REDIS_PASSWORD:-local-redis}
+      SMTP_HOST: mailpit
+      SMTP_PORTA: "1025"
+      AUTH_URL_PUBLICA: http://localhost:${AUTH_PORTA:-8081}
+      AUTH_CORS_ORIGENS: http://localhost:${VIDEO_PORTA:-8082}
+      JWT_CHAVE_PRIVADA: ${JWT_CHAVE_PRIVADA:-}
+    ports:
+      - "127.0.0.1:${AUTH_PORTA:-8081}:8080"
+    healthcheck: *saude
+
+  video:
+    <<: *servico
+    image: ${VIDEO_IMAGEM:-ghcr.io/tiagomiele/videonet-video-service:latest}
+    depends_on:
+      auth:
+        condition: service_healthy
+    environment:
+      <<: *ambiente-comum
+      DB_USUARIO: videonet_video
+      DB_SENHA: ${VIDEO_DB_PASSWORD:-local-video-pg}
+      REDIS_HOST: redis
+      REDIS_SENHA: ${REDIS_PASSWORD:-local-redis}
+      AUTH_JWKS_URL: http://auth:8080/.well-known/jwks.json
+      AUTH_URL_PUBLICA: http://localhost:${AUTH_PORTA:-8081}
+      MINIO_URL: http://minio:9000
+      # O navegador envia e baixa os arquivos direto do MinIO: a URL assinada usa o endereço do host.
+      MINIO_URL_PUBLICA: http://localhost:${MINIO_PORTA:-9000}
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-videonet-app}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-local-minio-app}
+      MINIO_BUCKET_VIDEOS: ${MINIO_BUCKET_VIDEOS:-videonet-videos}
+      MINIO_BUCKET_ZIPS: ${MINIO_BUCKET_ZIPS:-videonet-zips}
+    ports:
+      - "127.0.0.1:${VIDEO_PORTA:-8082}:8080"
+    healthcheck: *saude
+
+  processor:
+    <<: *servico
+    image: ${PROCESSOR_IMAGEM:-ghcr.io/tiagomiele/videonet-processor-service:latest}
+    deploy:
+      replicas: ${PROCESSOR_REPLICAS:-2}
+    environment:
+      <<: *ambiente-comum
+      DB_USUARIO: videonet_processor
+      DB_SENHA: ${PROCESSOR_DB_PASSWORD:-local-processor-pg}
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-videonet-app}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-local-minio-app}
+      MINIO_BUCKET_VIDEOS: ${MINIO_BUCKET_VIDEOS:-videonet-videos}
+      MINIO_BUCKET_ZIPS: ${MINIO_BUCKET_ZIPS:-videonet-zips}
+      PROCESSOR_CONCORRENCIA: ${PROCESSOR_CONCORRENCIA:-2-4}
+      FFMPEG_TIMEOUT: ${FFMPEG_TIMEOUT:-10m}
+    # Vídeo, frames PNG e ZIP ficam em disco, não na RAM. Volume nomeado (cada vídeo usa
+    # uma pasta própria) para não deixar volumes anônimos órfãos a cada down/up.
+    volumes:
+      - processor-tmp:/tmp
+    healthcheck: *saude
+
+  prometheus:
+    <<: *servico
+    image: quay.io/prometheus/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-dados:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORTA:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  grafana:
+    <<: *servico
+    image: grafana/grafana:12.1.1
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USUARIO:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_SENHA:-local-grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/videonet.json
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-dados:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORTA:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+networks:
+  videonet:
+    name: videonet
+    external: true
+
+volumes:
+  processor-tmp:
+  prometheus-dados:
+  grafana-dados:

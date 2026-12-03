@@ -1,0 +1,130 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+  namespace: videonet
+  labels:
+    app: rabbitmq
+    app.kubernetes.io/part-of: videonet
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.2.9-management-alpine
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_USER}}
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_PASSWORD}}
+            - name: RABBITMQ_DEFAULT_VHOST
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_VHOST}}
+          ports:
+            - {name: amqp, containerPort: 5672}
+            - {name: painel, containerPort: 15672}
+            - {name: metricas, containerPort: 15692}
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          volumeMounts:
+            - {name: dados, mountPath: /var/lib/rabbitmq}
+            - {name: config, mountPath: /etc/rabbitmq/conf.d}
+            - {name: logs, mountPath: /var/log/rabbitmq}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: dados, emptyDir: {}}
+        - {name: config, emptyDir: {}}
+        - {name: logs, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: videonet
+spec:
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: painel
+      port: 15672
+      targetPort: 15672
+    - name: metricas
+      port: 15692
+      targetPort: 15692
+---
+# Cria exchanges, filas e DLQs a partir do definitions.json do videonet-database-infra.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rabbitmq-init
+  namespace: videonet
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: init
+          image: curlimages/curl:8.23.0
+          envFrom:
+            - secretRef:
+                name: videonet-infra
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              vhost=$(printf %s "$RABBITMQ_VHOST" | sed "s|%|%25|g; s|/|%2F|g")
+              curl -fsS --retry 20 --retry-delay 3 --retry-all-errors -u "$RABBITMQ_USER:$RABBITMQ_PASSWORD" -H "Content-Type: application/json" -X POST --data-binary @/videonet/definitions.json "http://rabbitmq:15672/api/definitions/$vhost" # gitleaks:allow
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: "200m", memory: 64Mi}
+          volumeMounts:
+            - {name: definicoes, mountPath: /videonet}
+      volumes:
+        - name: definicoes
+          configMap:
+            name: videonet-rabbitmq-definicoes

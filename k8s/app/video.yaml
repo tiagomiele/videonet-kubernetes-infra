@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video
+  namespace: videonet
+  labels:
+    app: video
+    app.kubernetes.io/part-of: videonet
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: video
+  template:
+    metadata:
+      labels:
+        app: video
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: video
+          image: ghcr.io/tiagomiele/videonet-video-service:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: videonet-app
+          env:
+            - name: RABBITMQ_USUARIO
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_USER}}
+            - name: RABBITMQ_SENHA
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_PASSWORD}}
+            - {name: DB_USUARIO, value: videonet_video}
+            - name: DB_SENHA
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: VIDEO_DB_PASSWORD}}
+            - name: REDIS_SENHA
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: REDIS_PASSWORD}}
+            - name: MINIO_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: MINIO_APP_ACCESS_KEY}}
+            - name: MINIO_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: MINIO_APP_SECRET_KEY}}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 384Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: video
+  namespace: videonet
+spec:
+  selector:
+    app: video
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
