@@ -72,7 +72,14 @@ Sync-Recurso @('-n', 'videonet', 'create', 'configmap', 'videonet-postgres-init'
     "--from-file=01-schemas.sql=$(Join-Path $script:PastaInfra 'sql/01-schemas.sql')")
 Sync-Recurso @('-n', 'videonet', 'create', 'configmap', 'videonet-rabbitmq-definicoes',
     "--from-file=definitions.json=$(Join-Path $script:PastaInfra 'rabbitmq/definitions.json')")
-Sync-Recurso @('-n', 'videonet', 'create', 'secret', 'generic', 'videonet-jwt', "--from-literal=JWT_CHAVE_PRIVADA=$($cfg.JWT_CHAVE_PRIVADA)")
+# A chave vai por arquivo, não pela linha de comando (visível na lista de processos).
+$arquivoChave = [System.IO.Path]::GetTempFileName()
+try {
+    [System.IO.File]::WriteAllText($arquivoChave, $cfg.JWT_CHAVE_PRIVADA)
+    Sync-Recurso @('-n', 'videonet', 'create', 'secret', 'generic', 'videonet-jwt', "--from-file=JWT_CHAVE_PRIVADA=$arquivoChave")
+} finally {
+    Remove-Item $arquivoChave -Force -ErrorAction SilentlyContinue
+}
 # Jobs são imutáveis e rodam uma vez: recriá-los garante filas e buckets após qualquer reaplicação.
 Invoke-Kubectl -n videonet delete job rabbitmq-init minio-init --ignore-not-found
 Invoke-Kubectl apply -k (Join-Path $pastaK8s 'infra')
