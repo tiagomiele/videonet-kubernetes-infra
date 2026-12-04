@@ -2,6 +2,8 @@
 
 Stack completa local da solução **VideoNet** (Hackathon Fase 5 - SOAT/FIAP): sobe os 3 serviços sobre a infraestrutura do [videonet-database-infra](https://github.com/tiagomiele/videonet-database-infra), com observabilidade (Prometheus + Grafana) e manifests Kubernetes com HPA para uma demonstração opcional no kind.
 
+> **Documentação central da solução:** [README do videonet-video-service](https://github.com/tiagomiele/videonet-video-service#readme) (arquitetura, Saga, execução e AWS futura) e [requisitos com evidências](https://github.com/tiagomiele/videonet-video-service/blob/main/README-requisitos-obrigatorios-fase5.md).
+
 Tudo roda na máquina local com Docker; não há provisionamento em nuvem. Cada componente local tem um equivalente gerenciado documentado para uma futura implantação na AWS.
 
 ## Repositórios da solução
