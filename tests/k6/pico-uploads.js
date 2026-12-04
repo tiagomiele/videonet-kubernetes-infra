@@ -30,7 +30,8 @@ export const options = {
   scenarios: {
     pico: {
       executor: 'shared-iterations',
-      vus: VUS,
+      // shared-iterations exige iterations >= vus.
+      vus: Math.min(VUS, UPLOADS),
       iterations: UPLOADS,
       maxDuration: '5m',
     },
