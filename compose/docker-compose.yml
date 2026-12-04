@@ -68,9 +68,23 @@ services:
       - "127.0.0.1:${VIDEO_PORTA:-8082}:8080"
     healthcheck: *saude
 
+  # Copia o /tmp da imagem para o volume uma única vez. Com várias réplicas subindo juntas,
+  # a cópia feita pelo Docker em cada uma disputava o volume vazio ("file exists").
+  preparar-processor-tmp:
+    image: ${PROCESSOR_IMAGEM:-ghcr.io/tiagomiele/videonet-processor-service:latest}
+    entrypoint: ["true"]
+    network_mode: none
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - processor-tmp:/tmp
+
   processor:
     <<: *servico
     image: ${PROCESSOR_IMAGEM:-ghcr.io/tiagomiele/videonet-processor-service:latest}
+    depends_on:
+      preparar-processor-tmp:
+        condition: service_completed_successfully
     deploy:
       replicas: ${PROCESSOR_REPLICAS:-2}
     environment:
@@ -87,7 +101,11 @@ services:
     # Vídeo, frames PNG e ZIP ficam em disco, não na RAM. Volume nomeado (cada vídeo usa
     # uma pasta própria) para não deixar volumes anônimos órfãos a cada down/up.
     volumes:
-      - processor-tmp:/tmp
+      - type: volume
+        source: processor-tmp
+        target: /tmp
+        volume:
+          nocopy: true
     healthcheck: *saude
 
   prometheus:
