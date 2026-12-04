@@ -72,6 +72,18 @@ As credenciais são só do ambiente local.
 
 As credenciais da infraestrutura (banco, Redis, RabbitMQ e MinIO) vêm do `compose/.env` do database-infra, para os dois Compose usarem os mesmos valores.
 
+## Testes de ponta a ponta
+
+Com a stack no ar (`subir-local.ps1`), três conjuntos de testes rodam em containers na rede `videonet`. Só o Docker é exigido; não é preciso instalar Java, Node ou k6. O vídeo de amostra (5 s) é gerado uma vez em `tests/.dados/` com o ffmpeg da imagem do processor.
+
+| Script | Ferramenta | O que confere | Relatório |
+|---|---|---|---|
+| `.\scripts\testar-bdd.ps1` | Cucumber (Gherkin em português, [tests/bdd](tests/bdd)) | Cadastro com confirmação pelo Mailpit e login (403 antes de confirmar, 401, 409); vídeo válido até `CONCLUIDO` com o ZIP de PNGs; arquivo corrompido até `ERRO` com motivo, 409 no download e e-mail de aviso; 5 vídeos ao mesmo tempo; 401 sem token ou com token inválido; 404 para vídeo de outro usuário | `tests/bdd/target/cucumber/relatorio.html` e `resultado.xml` |
+| `.\scripts\testar-api.ps1` | Postman/Newman ([tests/postman](tests/postman)) | Contrato da API: JWKS, cadastro, 409, 403, confirmação, 400, 401, login, 400 (extensão e tamanho), 422 (confirmar sem arquivo), 409 (download antes de concluir), 404, upload, `CONCLUIDO`, link do ZIP e lista | `tests/resultados/newman.xml` |
+| `.\scripts\testar-carga.ps1 [-Usuarios 30] [-Uploads 60]` | k6 ([tests/k6/pico-uploads.js](tests/k6/pico-uploads.js)) | Pico de uploads simultâneos de vídeos reais. Reprova se houver mais de 1% de falhas HTTP, p95 da API acima de 1 s, upload recusado, vídeo que não chegue a `CONCLUIDO` ou mensagem em DLQ | `tests/resultados/k6-resumo.json` |
+
+A coleção [tests/postman/videonet.postman_collection.json](tests/postman/videonet.postman_collection.json) também pode ser importada no Postman com o ambiente `videonet-local` (endereços `localhost`). No Postman, selecione o arquivo de vídeo na requisição *Envio do arquivo ao MinIO* e informe o tamanho dele em `tamanhoAmostra`.
+
 ## Escalabilidade e picos
 
 - Cada réplica do processor consome `video.processar` com `prefetch=1` e confirma a mensagem só no fim. Um pico de uploads fica guardado na fila durável e é distribuído entre as réplicas; nada se perde se uma réplica cair no meio.
@@ -93,7 +105,7 @@ O Grafana já sobe com a fonte de dados e o dashboard **VideoNet** ([observabili
 
 - serviços no ar, mensagens em `video.processar` e nas DLQs, consumidores;
 - vídeos concluídos e falhas, por minuto e na última hora;
-- duração do processamento (média e máxima) e processamentos por réplica;
+- duração do processamento (p50, p95 e média, pelo histograma `videonet_processamento_seconds_bucket`) e processamentos por réplica;
 - requisições HTTP e erros 5xx por serviço;
 - heap da JVM e CPU de cada instância.
 
@@ -137,6 +149,7 @@ Todo push e PR executa:
 
 - **Validação:** actionlint, `docker compose config`, `kubeconform` nos manifests e PSScriptAnalyzer nos scripts.
 - **Stack smoke test:** sobe tudo com as imagens do GHCR, roda `verificar-local.ps1` e `testar-fluxo.ps1` e confere as métricas de processamento no Prometheus.
+- **Testes de ponta a ponta:** sobe a stack pelo GHCR e roda Newman, Cucumber e k6 (10 usuários, 20 uploads). Os relatórios ficam no artefato `relatorios-e2e`.
 - **Kind smoke test:** sobe o cluster com `kind-subir.ps1` e confere o HPA lendo a CPU do processor.
 - **Segurança:** Trivy (configuração) e Gitleaks.
 

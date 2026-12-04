@@ -1,0 +1,810 @@
+{
+  "info": {
+    "_postman_id": "9f4c2a8e-5d1b-4e7a-9c3f-6a1b2c3d4e5f",
+    "name": "VideoNet - contrato da API",
+    "description": "Contrato das APIs do Auth e do Video Service: cadastro, confirmação pelo Mailpit, login, upload pré-assinado, processamento e download. Rode com scripts/testar-api.ps1 (Newman) ou importe no Postman com o ambiente videonet-local.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "JWKS publica a chave RS256",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 com chave RSA', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const chave = pm.response.json().keys[0];",
+                  "  pm.expect(chave.kty).to.eql('RSA');",
+                  "  pm.expect(chave.kid).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{authUrl}}/.well-known/jwks.json",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Cadastro de usuário",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// E-mail novo a cada execução da coleção.",
+                  "pm.collectionVariables.set('email', `newman-${Date.now()}@videonet.local`);",
+                  "pm.collectionVariables.set('tentativasMailpit', 0);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 com o usuário pendente de confirmação', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const usuario = pm.response.json();",
+                  "  pm.expect(usuario.email).to.eql(pm.collectionVariables.get('email'));",
+                  "  pm.expect(usuario.emailConfirmado).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/auth/cadastro",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Usuário Newman\",\n  \"email\": \"{{email}}\",\n  \"senha\": \"{{senha}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Cadastro repetido é recusado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 em application/problem+json', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/auth/cadastro",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Usuário Newman\",\n  \"email\": \"{{email}}\",\n  \"senha\": \"{{senha}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login antes de confirmar o e-mail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 enquanto o e-mail não for confirmado', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/auth/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"senha\": \"{{senha}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Mailpit: e-mail de confirmação",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const mensagens = pm.response.json().messages || [];",
+                  "if (mensagens.length === 0) {",
+                  "  const tentativas = Number(pm.collectionVariables.get('tentativasMailpit')) + 1;",
+                  "  pm.collectionVariables.set('tentativasMailpit', tentativas);",
+                  "  pm.test('e-mail de confirmação chegou ao Mailpit', () => pm.expect(tentativas).to.be.below(30));",
+                  "  if (tentativas < 30) {",
+                  "    setTimeout(() => {}, 1000);",
+                  "    pm.execution.setNextRequest('Mailpit: e-mail de confirmação');",
+                  "  }",
+                  "} else {",
+                  "  pm.collectionVariables.set('mensagemConfirmacao', mensagens[0].ID);",
+                  "  pm.test('e-mail de confirmação chegou ao Mailpit', () => pm.expect(mensagens[0].Subject).to.be.a('string'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mailpitUrl}}/api/v1/search?query=to:{{email}}",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Mailpit: link de confirmação",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const achado = pm.response.json().Text.match(/\\/auth\\/confirmacao\\?token=([^\\s\"<>]+)/);",
+                  "pm.test('o e-mail traz o link de confirmação', () => pm.expect(achado).to.not.eql(null));",
+                  "pm.collectionVariables.set('tokenConfirmacao', achado[1]);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mailpitUrl}}/api/v1/message/{{mensagemConfirmacao}}",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Confirmação do e-mail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 com a página de confirmação', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{authUrl}}/auth/confirmacao?token={{tokenConfirmacao}}",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Confirmação com token inválido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 para link inválido', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{authUrl}}/auth/confirmacao?token=token-invalido",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Login com senha errada",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 com mensagem genérica', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/auth/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"senha\": \"senhaErrada999\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 com token Bearer', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const corpo = pm.response.json();",
+                  "  pm.expect(corpo.tokenType).to.eql('Bearer');",
+                  "  pm.expect(corpo.expiresIn).to.be.above(0);",
+                  "  pm.collectionVariables.set('accessToken', corpo.accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/auth/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"senha\": \"{{senha}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Video",
+      "item": [
+        {
+          "name": "Lista sem token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 sem token', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Lista com token inválido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 com token inválido', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer token.invalido.assinatura"
+              }
+            ],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Formato não aceito",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 para extensão fora da lista', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomeArquivo\": \"planilha.xlsx\",\n  \"tamanhoBytes\": 1024\n}"
+            }
+          }
+        },
+        {
+          "name": "Tamanho acima do limite",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 para arquivo acima do limite', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomeArquivo\": \"enorme.mp4\",\n  \"tamanhoBytes\": 10737418240\n}"
+            }
+          }
+        },
+        {
+          "name": "Pedido de upload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 com a URL de upload', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const corpo = pm.response.json();",
+                  "  pm.expect(corpo.status).to.eql('AGUARDANDO_UPLOAD');",
+                  "  pm.expect(corpo.metodoUpload).to.eql('PUT');",
+                  "  pm.collectionVariables.set('videoId', corpo.id);",
+                  "  // A URL assinada usa o endereço público do MinIO, que faz parte da assinatura. Dentro da rede",
+                  "  // Docker, a requisição vai ao endereço interno com o Host original.",
+                  "  const [, origem, host] = corpo.uploadUrl.match(/^(https?:\\/\\/([^/]+))/);",
+                  "  const interna = pm.variables.get('minioUrlInterna') || origem;",
+                  "  pm.collectionVariables.set('uploadUrl', interna + corpo.uploadUrl.substring(origem.length));",
+                  "  pm.collectionVariables.set('minioHost', host);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomeArquivo\": \"aula-newman.mp4\",\n  \"tamanhoBytes\": \"{{tamanhoAmostra}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Confirmar sem enviar o arquivo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 enquanto o arquivo não chegou ao MinIO', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{videoUrl}}/videos/{{videoId}}/upload-concluido",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Download antes de concluir",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 enquanto o vídeo não estiver CONCLUIDO', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos/{{videoId}}/download",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Vídeo inexistente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 para vídeo inexistente', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos/00000000-0000-0000-0000-000000000000",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Envio do arquivo ao MinIO",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 no PUT assinado', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              },
+              {
+                "key": "Host",
+                "value": "{{minioHost}}"
+              }
+            ],
+            "url": "{{uploadUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": "{{videoAmostra}}"
+              }
+            }
+          }
+        },
+        {
+          "name": "Confirmar o upload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 com o vídeo na fila', () => {",
+                  "  pm.response.to.have.status(202);",
+                  "  pm.expect(pm.response.json().status).to.eql('NA_FILA');",
+                  "});",
+                  "pm.collectionVariables.set('tentativasStatus', 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{videoUrl}}/videos/{{videoId}}/upload-concluido",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Aguardar o processamento",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const video = pm.response.json();",
+                  "if (!['CONCLUIDO', 'ERRO'].includes(video.status)) {",
+                  "  const tentativas = Number(pm.collectionVariables.get('tentativasStatus')) + 1;",
+                  "  pm.collectionVariables.set('tentativasStatus', tentativas);",
+                  "  if (tentativas < 90) {",
+                  "    setTimeout(() => {}, 2000);",
+                  "    pm.execution.setNextRequest('Aguardar o processamento');",
+                  "    return;",
+                  "  }",
+                  "}",
+                  "pm.test('vídeo CONCLUIDO com frames', () => {",
+                  "  pm.expect(video.status).to.eql('CONCLUIDO');",
+                  "  pm.expect(video.quantidadeFrames).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos/{{videoId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Link de download do ZIP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 com a URL assinada do ZIP', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().url).to.include('.zip');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos/{{videoId}}/download",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lista do usuário",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('a lista traz só o vídeo do usuário', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const lista = pm.response.json();",
+                  "  pm.expect(lista).to.have.lengthOf(1);",
+                  "  pm.expect(lista[0].id).to.eql(pm.collectionVariables.get('videoId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{videoUrl}}/videos",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "tentativasMailpit",
+      "value": ""
+    },
+    {
+      "key": "mensagemConfirmacao",
+      "value": ""
+    },
+    {
+      "key": "tokenConfirmacao",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "videoId",
+      "value": ""
+    },
+    {
+      "key": "uploadUrl",
+      "value": ""
+    },
+    {
+      "key": "minioHost",
+      "value": ""
+    },
+    {
+      "key": "tentativasStatus",
+      "value": ""
+    }
+  ]
+}

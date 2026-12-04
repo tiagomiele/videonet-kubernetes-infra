@@ -254,7 +254,7 @@
     },
     {
       "id": 7,
-      "title": "Duração do processamento",
+      "title": "Duração do processamento (p50 / p95)",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -269,8 +269,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(videonet_processamento_seconds_sum{resultado=\"concluido\"}[5m])) / sum(rate(videonet_processamento_seconds_count{resultado=\"concluido\"}[5m]))",
-          "legendFormat": "média",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(videonet_processamento_seconds_bucket{resultado=\"concluido\"}[5m])))",
+          "legendFormat": "p50",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -278,8 +278,17 @@
         },
         {
           "refId": "B",
-          "expr": "max(videonet_processamento_seconds_max)",
-          "legendFormat": "máxima",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(videonet_processamento_seconds_bucket{resultado=\"concluido\"}[5m])))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(videonet_processamento_seconds_sum{resultado=\"concluido\"}[5m])) / sum(rate(videonet_processamento_seconds_count{resultado=\"concluido\"}[5m]))",
+          "legendFormat": "média",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

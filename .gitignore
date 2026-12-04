@@ -17,3 +17,8 @@ Thumbs.db
 *.log
 *.bak
 *.swp
+
+# Testes de ponta a ponta (amostra gerada, resultados e build do Cucumber)
+tests/.dados/
+tests/resultados/
+tests/bdd/target/
