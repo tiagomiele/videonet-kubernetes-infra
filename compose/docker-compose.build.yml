@@ -1,0 +1,12 @@
+# Sobreposição usada por "subir-local.ps1 -Build": compila as imagens a partir dos repositórios
+# clonados ao lado deste (REPOS_DIR, padrão: a pasta que contém o videonet-kubernetes-infra).
+services:
+  auth:
+    image: videonet-auth-service:local
+    build: ${REPOS_DIR:-../..}/videonet-auth-service
+  video:
+    image: videonet-video-service:local
+    build: ${REPOS_DIR:-../..}/videonet-video-service
+  processor:
+    image: videonet-processor-service:local
+    build: ${REPOS_DIR:-../..}/videonet-processor-service

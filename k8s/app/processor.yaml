@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processor
+  namespace: videonet
+  labels:
+    app: processor
+    app.kubernetes.io/part-of: videonet
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: processor
+  template:
+    metadata:
+      labels:
+        app: processor
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: processor
+          image: ghcr.io/tiagomiele/videonet-processor-service:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: videonet-app
+          env:
+            - name: RABBITMQ_USUARIO
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_USER}}
+            - name: RABBITMQ_SENHA
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: RABBITMQ_PASSWORD}}
+            - {name: DB_USUARIO, value: videonet_processor}
+            - name: DB_SENHA
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: PROCESSOR_DB_PASSWORD}}
+            - name: MINIO_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: MINIO_APP_ACCESS_KEY}}
+            - name: MINIO_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: videonet-infra, key: MINIO_APP_SECRET_KEY}}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 10Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: processor
+  namespace: videonet
+spec:
+  selector:
+    app: processor
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+# Escala o processor pela CPU (o ffmpeg é CPU-bound): 2 a 6 réplicas, mirando 60% do request.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: processor
+  namespace: videonet
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: processor
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 120
+---
+# Mantém ao menos 1 processor durante manutenções do nó.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: processor
+  namespace: videonet
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: processor

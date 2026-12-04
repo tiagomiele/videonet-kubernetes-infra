@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Validate GitHub Actions workflows
         run: |
@@ -28,24 +28,120 @@ jobs:
       - name: Validate Docker Compose files
         run: |
           set -euo pipefail
-          mapfile -t arquivos < <(find . -path ./.git -prune -o \( -name 'docker-compose*.y*ml' -o -name 'compose*.y*ml' \) -print)
-          if [ "${#arquivos[@]}" -eq 0 ]; then
-            echo "Nenhum arquivo Compose encontrado."
-            exit 0
-          fi
-          for arquivo in "${arquivos[@]}"; do
-            echo "Validando $arquivo"
-            docker compose -f "$arquivo" config --quiet
-          done
+          cp compose/.env.example compose/.env
+          docker compose --project-directory compose -f compose/docker-compose.yml config --quiet
+          docker compose --project-directory compose -f compose/docker-compose.yml -f compose/docker-compose.build.yml config --quiet
+
+      - name: Validate Kubernetes manifests
+        env:
+          KUBECONFORM_VERSION: 0.7.0
+        run: |
+          set -euo pipefail
+          curl --retry 3 --retry-all-errors -fsSL \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            -o /tmp/kubeconform.tar.gz
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp kubeconform
+          /tmp/kubeconform -strict -summary -kubernetes-version 1.33.1 k8s/namespace.yaml
+          kubectl kustomize k8s/infra | /tmp/kubeconform -strict -summary -kubernetes-version 1.33.1 -
+          kubectl kustomize k8s/app | /tmp/kubeconform -strict -summary -kubernetes-version 1.33.1 -
 
       - name: Validate PowerShell scripts
         shell: pwsh
         run: |
-          $scripts = Get-ChildItem -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue
-          if (-not $scripts) { Write-Host 'Nenhum script PowerShell encontrado.'; exit 0 }
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          $resultado = $scripts | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
+          $resultado = Get-ChildItem -Recurse -Filter *.ps1 |
+            ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error, Warning -ExcludeRule PSAvoidUsingWriteHost }
           if ($resultado) { $resultado | Format-Table -AutoSize; exit 1 }
+
+  stack-smoke:
+    name: Stack smoke test (Compose)
+    needs: repository-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Subir infraestrutura e aplicação (imagens do GHCR)
+        shell: pwsh
+        run: ./scripts/subir-local.ps1
+
+      - name: Verificar saúde e alvos do Prometheus
+        shell: pwsh
+        run: ./scripts/verificar-local.ps1
+
+      - name: Fluxo ponta a ponta (cadastro, upload, CONCLUIDO, ZIP e e-mail de erro)
+        shell: pwsh
+        run: ./scripts/testar-fluxo.ps1 -Videos 3
+
+      - name: Métricas do processamento no Prometheus
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 12); do
+            if curl -fsS 'http://localhost:9090/api/v1/query' --data-urlencode 'query=sum(videonet_processamento_seconds_count)' \
+              | tee /tmp/metrica.json | jq -e '(.data.result[0].value[1] // "0" | tonumber) >= 4'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          cat /tmp/metrica.json
+          exit 1
+
+      - name: Logs dos containers
+        if: failure()
+        run: docker compose --project-directory compose -f compose/docker-compose.yml --env-file compose/.env logs --no-color --tail 200
+
+      - name: Derrubar
+        if: always()
+        shell: pwsh
+        run: ./scripts/derrubar-local.ps1 -Limpar
+
+  kind-smoke:
+    name: Kind smoke test (HPA)
+    needs: repository-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Instalar kind
+        env:
+          KIND_VERSION: 0.29.0
+        run: |
+          curl --retry 3 --retry-all-errors -fsSL "https://kind.sigs.k8s.io/dl/v${KIND_VERSION}/kind-linux-amd64" -o /tmp/kind
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+
+      - name: Subir no kind
+        shell: pwsh
+        run: ./scripts/kind-subir.ps1 -SemPortForward
+
+      - name: HPA do processor com métricas de CPU
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 36); do
+            atual=$(kubectl -n videonet get hpa processor -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}' || true)
+            if [ -n "$atual" ]; then
+              kubectl -n videonet get hpa processor
+              exit 0
+            fi
+            sleep 5
+          done
+          kubectl -n videonet describe hpa processor
+          exit 1
+
+      - name: Diagnóstico
+        if: failure()
+        run: |
+          kubectl -n videonet get pods,jobs,hpa -o wide || true
+          kubectl -n videonet describe pods | tail -n 200 || true
+
+      - name: Derrubar
+        if: always()
+        shell: pwsh
+        run: ./scripts/kind-derrubar.ps1
 
   security:
     name: Security scan
@@ -55,12 +151,12 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Trivy config scan
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           scan-type: config
           scan-ref: .
@@ -72,10 +168,18 @@ jobs:
       - name: Upload SARIF
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
+
+      - name: Trivy config gate
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
 
       - name: Detect committed secrets (full history)
         env:

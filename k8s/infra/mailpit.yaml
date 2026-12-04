@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: videonet
+  labels:
+    app: mailpit
+    app.kubernetes.io/part-of: videonet
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.34.1
+          env:
+            - {name: MP_DATABASE, value: /data/mailpit.db}
+            - {name: MP_MAX_MESSAGES, value: "500"}
+            - {name: MP_SMTP_AUTH_ACCEPT_ANY, value: "1"}
+            - {name: MP_SMTP_AUTH_ALLOW_INSECURE, value: "1"}
+          ports:
+            - {name: smtp, containerPort: 1025}
+            - {name: web, containerPort: 8025}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8025}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "300m", memory: 128Mi}
+          volumeMounts:
+            - {name: dados, mountPath: /data}
+      volumes:
+        - {name: dados, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: videonet
+spec:
+  selector:
+    app: mailpit
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: 1025
+    - name: web
+      port: 8025
+      targetPort: 8025

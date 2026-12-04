@@ -1,0 +1,25 @@
+# Configuração não sensível da aplicação. Os endereços públicos apontam para os port-forwards
+# abertos pelo kind-subir.ps1 (o navegador assina e envia direto ao MinIO em localhost:9000).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: videonet-app
+  namespace: videonet
+data:
+  VIDEONET_ENVIRONMENT: kind
+  DB_HOST: postgres
+  DB_NOME: videonet
+  REDIS_HOST: redis
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_VHOST: videonet
+  SMTP_HOST: mailpit
+  SMTP_PORTA: "1025"
+  AUTH_URL_PUBLICA: http://localhost:8081
+  AUTH_CORS_ORIGENS: http://localhost:8082
+  AUTH_JWKS_URL: http://auth:8080/.well-known/jwks.json
+  MINIO_URL: http://minio:9000
+  MINIO_URL_PUBLICA: http://localhost:9000
+  MINIO_BUCKET_VIDEOS: videonet-videos
+  MINIO_BUCKET_ZIPS: videonet-zips
+  PROCESSOR_CONCORRENCIA: "1-2"
+  FFMPEG_TIMEOUT: 10m
