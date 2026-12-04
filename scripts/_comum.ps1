@@ -8,6 +8,10 @@ $script:ArquivoCompose = Join-Path $script:PastaCompose 'docker-compose.yml'
 $script:ArquivoComposeBuild = Join-Path $script:PastaCompose 'docker-compose.build.yml'
 $script:ArquivoEnv = Join-Path $script:PastaCompose '.env'
 $script:ArquivoEnvExemplo = Join-Path $script:PastaCompose '.env.example'
+$script:PastaTestes = Join-Path $script:Raiz 'tests'
+$script:ImagemMaven = 'maven:3.9.11-eclipse-temurin-21-alpine'
+$script:ImagemNewman = 'postman/newman:6.1.3-alpine'
+$script:ImagemK6 = 'grafana/k6:1.3.0'
 $script:RepositorioInfra = 'https://github.com/tiagomiele/videonet-database-infra.git'
 $script:UsarBuild = $false
 
@@ -54,9 +58,9 @@ function Initialize-ArquivoEnv {
     }
 }
 
-function Read-ArquivoEnv {
+function Read-ArquivoEnv([string] $Arquivo = $script:ArquivoEnv) {
     $valores = @{}
-    foreach ($linha in Get-Content $script:ArquivoEnv) {
+    foreach ($linha in Get-Content $Arquivo) {
         $texto = $linha.Trim()
         if ($texto -eq '' -or $texto.StartsWith('#') -or -not $texto.Contains('=')) { continue }
         $partes = $texto.Split('=', 2)
@@ -73,6 +77,42 @@ function Read-ArquivoEnv {
         $valores[$chave] = $valor
     }
     return $valores
+}
+
+# --- Testes de ponta a ponta (tests/): ferramentas em containers na rede videonet, só o Docker é exigido.
+
+function Export-VideoAmostra([string] $Destino, [string] $Imagem) {
+    # Usa o ffmpeg da imagem do processor, para não exigir ffmpeg na máquina.
+    $nome = 'videonet-amostra-' + [guid]::NewGuid().ToString('N')
+    & docker run --name $nome --entrypoint ffmpeg $Imagem -loglevel error `
+        -f lavfi -i 'testsrc=duration=5:size=320x240:rate=10' -pix_fmt yuv420p /tmp/amostra.mp4
+    if ($LASTEXITCODE -ne 0) { throw 'Não foi possível gerar o vídeo de amostra.' }
+    & docker cp "${nome}:/tmp/amostra.mp4" $Destino | Out-Null
+    & docker rm $nome | Out-Null
+}
+
+# Gera (uma vez) tests/.dados/amostra.mp4 e prepara tests/resultados. Devolve o tamanho da amostra.
+function Initialize-DadosTeste([hashtable] $Cfg) {
+    $dados = Join-Path $script:PastaTestes '.dados'
+    $null = New-Item -ItemType Directory -Force -Path $dados, (Join-Path $script:PastaTestes 'resultados')
+    $amostra = Join-Path $dados 'amostra.mp4'
+    if (-not (Test-Path $amostra)) { Export-VideoAmostra $amostra $Cfg.PROCESSOR_IMAGEM }
+    return (Get-Item $amostra).Length
+}
+
+# Argumentos comuns do docker run: rede videonet, pasta tests/ em /testes e os endereços internos.
+# As URLs assinadas do MinIO continuam com o endereço público (parte da assinatura); os testes
+# enviam para minio:9000 com o Host original.
+function Get-ArgumentosContainerTeste([switch] $ComoUsuarioAtual) {
+    $argumentos = @('run', '--rm', '--network', 'videonet', '-v', "$($script:PastaTestes):/testes",
+        '-e', 'AUTH_URL=http://auth:8080', '-e', 'VIDEO_URL=http://video:8080',
+        '-e', 'MAILPIT_URL=http://mailpit:8025', '-e', 'MINIO_URL_INTERNA=http://minio:9000',
+        '-e', 'RABBITMQ_API=http://rabbitmq:15672', '-e', 'VIDEO_AMOSTRA=/testes/.dados/amostra.mp4')
+    # No Linux, arquivos criados no volume ficam com o dono da máquina (no Windows não se aplica).
+    if ($ComoUsuarioAtual -and [Environment]::OSVersion.Platform -eq 'Unix') {
+        $argumentos += @('--user', "$(& id -u):$(& id -g)")
+    }
+    return $argumentos
 }
 
 # --- Chave RSA do JWT em PKCS#8 (DER montado à mão: o .NET Framework do PowerShell 5.1 não exporta PKCS#8).

@@ -25,16 +25,6 @@ $null = New-Item -ItemType Directory -Path $pasta
 
 function Write-Passo([string] $Texto) { Write-Host "-> $Texto" -ForegroundColor Cyan }
 
-function Export-VideoAmostra([string] $Destino) {
-    # Usa o ffmpeg da imagem do processor, para não exigir ffmpeg na máquina.
-    $nome = 'videonet-amostra-' + [guid]::NewGuid().ToString('N')
-    & docker run --name $nome --entrypoint ffmpeg $cfg.PROCESSOR_IMAGEM -loglevel error `
-        -f lavfi -i 'testsrc=duration=5:size=320x240:rate=10' -pix_fmt yuv420p /tmp/amostra.mp4
-    if ($LASTEXITCODE -ne 0) { throw 'Não foi possível gerar o vídeo de amostra.' }
-    & docker cp "${nome}:/tmp/amostra.mp4" $Destino | Out-Null
-    & docker rm $nome | Out-Null
-}
-
 function Send-Video([string] $Token, [string] $Arquivo) {
     $cabecalho = @{ Authorization = "Bearer $Token" }
     $corpo = @{ nomeArquivo = (Split-Path $Arquivo -Leaf); tamanhoBytes = (Get-Item $Arquivo).Length } | ConvertTo-Json
@@ -71,7 +61,7 @@ try {
 
     Write-Passo "Upload de $Videos vídeo(s) válido(s) e 1 arquivo corrompido"
     $amostra = Join-Path $pasta 'amostra.mp4'
-    Export-VideoAmostra $amostra
+    Export-VideoAmostra $amostra $cfg.PROCESSOR_IMAGEM
     $validos = @()
     for ($i = 1; $i -le $Videos; $i++) {
         $copia = Join-Path $pasta "aula-$i.mp4"

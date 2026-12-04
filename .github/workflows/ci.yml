@@ -97,6 +97,51 @@ jobs:
         shell: pwsh
         run: ./scripts/derrubar-local.ps1 -Limpar
 
+  e2e-tests:
+    name: Testes de ponta a ponta (Cucumber, Newman e k6)
+    needs: repository-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Subir infraestrutura e aplicação (imagens do GHCR)
+        shell: pwsh
+        run: ./scripts/subir-local.ps1
+
+      - name: Contrato da API (Newman)
+        shell: pwsh
+        run: ./scripts/testar-api.ps1
+
+      - name: Aceitação (Cucumber)
+        shell: pwsh
+        run: ./scripts/testar-bdd.ps1
+
+      - name: Pico de uploads (k6, reduzido para o runner)
+        shell: pwsh
+        run: ./scripts/testar-carga.ps1 -Usuarios 10 -Uploads 20
+
+      - name: Publicar relatórios
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relatorios-e2e
+          path: |
+            tests/bdd/target/cucumber/
+            tests/resultados/
+          if-no-files-found: ignore
+
+      - name: Logs dos containers
+        if: failure()
+        run: docker compose --project-directory compose -f compose/docker-compose.yml --env-file compose/.env logs --no-color --tail 200
+
+      - name: Derrubar
+        if: always()
+        shell: pwsh
+        run: ./scripts/derrubar-local.ps1 -Limpar
+
   kind-smoke:
     name: Kind smoke test (HPA)
     needs: repository-validation
