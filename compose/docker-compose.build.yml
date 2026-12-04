@@ -10,3 +10,6 @@ services:
   processor:
     image: videonet-processor-service:local
     build: ${REPOS_DIR:-../..}/videonet-processor-service
+  preparar-processor-tmp:
+    image: videonet-processor-service:local
+    build: ${REPOS_DIR:-../..}/videonet-processor-service
