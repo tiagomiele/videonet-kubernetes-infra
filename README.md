@@ -40,6 +40,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 | `subir-local.ps1` | Sobe a infraestrutura (`subir.ps1` do database-infra) e depois Auth, Video, Processor, Prometheus e Grafana, esperando todos ficarem saudáveis |
 | `subir-local.ps1 -Processadores 4` | Mesmo, com 4 réplicas do processor (padrão: `PROCESSOR_REPLICAS=2`) |
 | `subir-local.ps1 -Build` | Compila as imagens a partir dos repositórios clonados ao lado, em vez de usar as do GHCR |
+| `subir-local.ps1 -Atualizar` | Baixa de novo as imagens `:latest` do GHCR antes de subir (sem ele, só baixa as que faltam). Recria só os containers com imagem nova e mantém os dados |
 | `verificar-local.ps1` | Confere containers, endpoints de saúde e se o Prometheus coleta cada réplica; sai com código 1 se algo falhar |
 | `testar-fluxo.ps1` | Cadastra e confirma um usuário pelo Mailpit, envia 3 vídeos e 1 arquivo corrompido ao mesmo tempo, espera `CONCLUIDO`/`ERRO`, baixa o ZIP e confere o e-mail de erro |
 | `derrubar-local.ps1` | Para aplicação e infraestrutura (`-Limpar` apaga também os volumes; `-SoAplicacao` mantém a infraestrutura) |
