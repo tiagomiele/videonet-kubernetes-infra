@@ -5,6 +5,9 @@
 .PARAMETER Build
   Compila as imagens dos serviços a partir dos repositórios clonados ao lado deste,
   em vez de usar as imagens publicadas no GHCR.
+.PARAMETER Atualizar
+  Baixa de novo as imagens do GHCR (e do Prometheus e do Grafana) antes de subir. Sem ele,
+  só são baixadas as imagens que ainda não existem na máquina. Os dados são mantidos.
 .PARAMETER Processadores
   Quantidade de réplicas do processor (padrão: PROCESSOR_REPLICAS do compose/.env).
 .PARAMETER PastaInfra
@@ -13,15 +16,21 @@
   .\scripts\subir-local.ps1
   .\scripts\subir-local.ps1 -Processadores 4
   .\scripts\subir-local.ps1 -Build
+  .\scripts\subir-local.ps1 -Atualizar
 #>
 [CmdletBinding()]
 param(
     [switch] $Build,
+    [switch] $Atualizar,
     [ValidateRange(0, 20)] [int] $Processadores = 0,
     [string] $PastaInfra = '',
     [int] $TempoLimiteSegundos = 420
 )
 . (Join-Path $PSScriptRoot '_comum.ps1')
+
+if ($Build -and $Atualizar) {
+    throw 'Use -Build (compila do código) ou -Atualizar (baixa as imagens do GHCR), não os dois.'
+}
 
 Assert-Docker
 Select-PastaInfra $PastaInfra
@@ -35,7 +44,9 @@ Initialize-ArquivoEnv
 Initialize-ChaveJwt
 $script:UsarBuild = [bool]$Build
 $argumentos = @('up', '-d', '--wait', '--wait-timeout', $TempoLimiteSegundos, '--remove-orphans')
-if ($Build) { $argumentos += '--build' } else { $argumentos += @('--pull', 'missing') }
+if ($Build) { $argumentos += '--build' }
+elseif ($Atualizar) { $argumentos += @('--pull', 'always') }
+else { $argumentos += @('--pull', 'missing') }
 if ($Processadores -gt 0) { $argumentos += @('--scale', "processor=$Processadores") }
 Invoke-Compose @argumentos
 
